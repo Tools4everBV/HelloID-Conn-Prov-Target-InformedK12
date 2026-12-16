@@ -1,5 +1,5 @@
 ####################################################################
-# HelloID-Conn-Prov-Target-{connectorName}-ImportSubPermissions-Group
+# HelloID-Conn-Prov-Target-InformK12-ImportSubPermissions-Group
 # PowerShell V2
 ####################################################################
 
@@ -11,7 +11,7 @@ $permissionReference = 'permissionReference'
 $permissionDisplayName = 'permissionDisplayName'
 
 #region functions
-function Resolve-{connectorName}Error {
+function Resolve-InformK12Error {
     [CmdletBinding()]
     param (
         [Parameter(Mandatory)]
@@ -52,7 +52,7 @@ function Resolve-{connectorName}Error {
 #endregion
 
 try {
-    Write-Information 'Starting {connectorName} permission entitlement import'
+    Write-Information 'Starting InformK12 permission entitlement import'
     $importedPermissions = @(
         @{
             id          = 'Permission1'
@@ -100,18 +100,18 @@ try {
             Write-Output $permission
         }
     }
-    Write-Information '{connectorName} permission entitlement import completed'
+    Write-Information 'InformK12 permission entitlement import completed'
 }
 catch {
     $ex = $PSItem
     if ($($ex.Exception.GetType().FullName -eq 'Microsoft.PowerShell.Commands.HttpResponseException') -or
         $($ex.Exception.GetType().FullName -eq 'System.Net.WebException')) {
-        $errorObj = Resolve-{connectorName}Error -ErrorObject $ex
+        $errorObj = Resolve-InformK12Error -ErrorObject $ex
         Write-Warning "Error at Line '$($errorObj.ScriptLineNumber)': $($errorObj.Line). Error: $($errorObj.ErrorDetails)"
-        Write-Error "Could not import {connectorName} permission entitlements. Error: $($errorObj.FriendlyMessage)"
+        Write-Error "Could not import InformK12 permission entitlements. Error: $($errorObj.FriendlyMessage)"
     }
     else {
         Write-Warning "Error at Line '$($ex.InvocationInfo.ScriptLineNumber)': $($ex.InvocationInfo.Line). Error: $($ex.Exception.Message)"
-        Write-Error "Could not import {connectorName} permission entitlements. Error: $($ex.Exception.Message)"
+        Write-Error "Could not import InformK12 permission entitlements. Error: $($ex.Exception.Message)"
     }
 }

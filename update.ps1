@@ -1,13 +1,13 @@
-##################################################
-# HelloID-Conn-Prov-Target-{connectorName}-Delete
+#################################################
+# HelloID-Conn-Prov-Target-InformK12-Update
 # PowerShell V2
-##################################################
+#################################################
 
 # Enable TLS1.2
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
 
 #region functions
-function Resolve-{connectorName}Error {
+function Resolve-InformK12Error {
     [CmdletBinding()]
     param (
         [Parameter(Mandatory)]
@@ -53,12 +53,26 @@ try {
         throw 'The account reference could not be found'
     }
 
-    Write-Information 'Verifying if a {connectorName} account exists'
+    Write-Information 'Verifying if a InformK12 account exists'
     $correlatedAccount = 'userInfo'
     # $correlatedAccount = (Invoke-RestMethod @splatGetUserParams)
 
+    # Make sure to filter out arrays from $outputContext.Data (If this is not mapped to type Array in the fieldmapping). This is not supported by HelloID.
+    $outputContext.PreviousData = $correlatedAccount
+
     if ($null -ne $correlatedAccount) {
-        $lifecycleProcess = 'DeleteAccount'
+        # Always compare the account against the current account in target system
+        $splatCompareProperties = @{
+            ReferenceObject  = @($correlatedAccount.PSObject.Properties)
+            DifferenceObject = @($actionContext.Data.PSObject.Properties)
+        }
+        $propertiesChanged = Compare-Object @splatCompareProperties -CaseSensitive -PassThru | Where-Object { $_.SideIndicator -eq '=>' }
+        if ($propertiesChanged) {
+            $lifecycleProcess = 'UpdateAccount'
+        }
+        else {
+            $lifecycleProcess = 'NoChanges'
+        }
     }
     else {
         $lifecycleProcess = 'NotFound'
@@ -66,53 +80,61 @@ try {
 
     # Process
     switch ($lifecycleProcess) {
-        'DeleteAccount' {
-            if (-not($actionContext.DryRun -eq $true)) {
-                Write-Information "Deleting {connectorName} account with accountReference: [$($actionContext.References.Account)]"
+        'UpdateAccount' {
+            Write-Information "Account property(s) required to update: $($propertiesChanged.Name -join ', ')"
 
-                if ($actionContext.Origin -eq 'reconciliation') {
-                    # During reconciliation, hardcoded values may need to be set as personContext and actionContext.Data are not available
-                    # < Write reconciliation Delete logic here >
-                }
-                else {
-                    # < Write Delete logic here >
-                }
+            # Make sure to test with special characters and if needed; add utf8 encoding.
+            if (-not($actionContext.DryRun -eq $true)) {
+                Write-Information "Updating InformK12 account with accountReference: [$($actionContext.References.Account)]"
+                # < Write Update logic here >
+
             }
             else {
-                Write-Information "[DryRun] Delete {connectorName} account with accountReference: [$($actionContext.References.Account)], will be executed during enforcement"
+                Write-Information "[DryRun] Update InformK12 account with accountReference: [$($actionContext.References.Account)], will be executed during enforcement"
             }
 
-            # Make sure to filter out arrays from $outputContext.Data (If this is not mapped to type Array in the fieldmapping). This is not supported by HelloID.
+            # Only return the properties that are mapped in the fieldmapping, all other properties are filtered out. Arrays are not supported by HelloID, unless the field is mapped to type Array in the fieldmapping.
+            $outputContext.Data = $correlatedAccount | Select-Object -Property @($outputContext.Data.PSObject.Properties.Name)
             $outputContext.Success = $true
             $outputContext.AuditLogs.Add([PSCustomObject]@{
-                    Message = "Delete account: [$($actionContext.References.Account)] was successful"
+                    Message = "Update account was successful, Account property(s) updated: [$($propertiesChanged.name -join ',')]"
+                    IsError = $false
+                })
+            break
+        }
+
+        'NoChanges' {
+            Write-Information "No changes to InformK12 account with accountReference: [$($actionContext.References.Account)]"
+            $outputContext.Success = $true
+            $outputContext.AuditLogs.Add([PSCustomObject]@{
+                    Message = "Skipped updating InformK12 account with AccountReference: [$($actionContext.References.Account)]. Reason: No changes."
                     IsError = $false
                 })
             break
         }
 
         'NotFound' {
-            Write-Information "{connectorName} account: [$($actionContext.References.Account)] could not be found, indicating that it may have been deleted"
-            $outputContext.Success = $true
+            Write-Information "InformK12 account: [$($actionContext.References.Account)] could not be found, indicating that it may have been deleted"
+            $outputContext.Success = $false
             $outputContext.AuditLogs.Add([PSCustomObject]@{
-                    Message = "{connectorName} account: [$($actionContext.References.Account)] could not be found, indicating that it may have been deleted"
-                    IsError = $false
+                    Message = "InformK12 account: [$($actionContext.References.Account)] could not be found, indicating that it may have been deleted"
+                    IsError = $true
                 })
             break
         }
     }
 }
 catch {
-    $outputContext.success = $false
+    $outputContext.Success = $false
     $ex = $PSItem
     if ($($ex.Exception.GetType().FullName -eq 'Microsoft.PowerShell.Commands.HttpResponseException') -or
         $($ex.Exception.GetType().FullName -eq 'System.Net.WebException')) {
-        $errorObj = Resolve-{connectorName}Error -ErrorObject $ex
-        $auditLogMessage = "Could not delete {connectorName} account: [$($actionContext.References.Account)]. Error: $($errorObj.FriendlyMessage)"
+        $errorObj = Resolve-InformK12Error -ErrorObject $ex
+        $auditLogMessage = "Could not update InformK12 account: [$($actionContext.References.Account)]. Error: $($errorObj.FriendlyMessage)"
         Write-Warning "Error at Line '$($errorObj.ScriptLineNumber)': $($errorObj.Line). Error: $($errorObj.ErrorDetails)"
     }
     else {
-        $auditLogMessage = "Could not delete {connectorName} account: [$($actionContext.References.Account)]. Error: $($_.Exception.Message)"
+        $auditLogMessage = "Could not update InformK12 account: [$($actionContext.References.Account)]. Error: $($ex.Exception.Message)"
         Write-Warning "Error at Line '$($ex.InvocationInfo.ScriptLineNumber)': $($ex.InvocationInfo.Line). Error: $($ex.Exception.Message)"
     }
     $outputContext.AuditLogs.Add([PSCustomObject]@{
