@@ -1,144 +1,187 @@
-#################################################
-# HelloID-Conn-Prov-Target-InformK12-Update
-# PowerShell V2
-#################################################
+#region Configuration
 
-# Enable TLS1.2
-[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+$TenantId = $actionContext.Configuration.tenant_id
+$ClientSecret = $actionContext.Configuration.client_secret
 
-#region functions
-function Resolve-InformK12Error {
-    [CmdletBinding()]
-    param (
-        [Parameter(Mandatory)]
-        [object]
-        $ErrorObject
-    )
-    process {
-        $httpErrorObj = [PSCustomObject]@{
-            ScriptLineNumber = $ErrorObject.InvocationInfo.ScriptLineNumber
-            Line             = $ErrorObject.InvocationInfo.Line
-            ErrorDetails     = $ErrorObject.Exception.Message
-            FriendlyMessage  = $ErrorObject.Exception.Message
-        }
-        if (-not [string]::IsNullOrEmpty($ErrorObject.ErrorDetails.Message)) {
-            $httpErrorObj.ErrorDetails = $ErrorObject.ErrorDetails.Message
-        }
-        elseif ($ErrorObject.Exception.GetType().FullName -eq 'System.Net.WebException') {
-            if ($null -ne $ErrorObject.Exception.Response) {
-                $streamReaderResponse = [System.IO.StreamReader]::new($ErrorObject.Exception.Response.GetResponseStream()).ReadToEnd()
-                if (-not [string]::IsNullOrEmpty($streamReaderResponse)) {
-                    $httpErrorObj.ErrorDetails = $streamReaderResponse
-                }
-            }
-        }
-        try {
-            $errorDetailsObject = ($httpErrorObj.ErrorDetails | ConvertFrom-Json)
-            # Make sure to inspect the error result object and add only the error message as a FriendlyMessage.
-            # $httpErrorObj.FriendlyMessage = $errorDetailsObject.message
-            $httpErrorObj.FriendlyMessage = $httpErrorObj.ErrorDetails # Temporarily assignment
-        }
-        catch {
-            $httpErrorObj.FriendlyMessage = $httpErrorObj.ErrorDetails
-            Write-Warning $_.Exception.Message
-        }
-        Write-Output $httpErrorObj
-    }
+$BaseUrl = "https://$TenantId/api/v1/scim/v2"
+
+$PatchSchema = "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+
+$Headers = @{
+    "X-Authorization" = $ClientSecret
+    "Accept"          = "application/scim+json"
 }
-#endregion
+
+#endregion Configuration
+
+#region Functions
+
+function Get-InformedK12User {
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$UserId
+    )
+
+    $Response = Invoke-RestMethod `
+        -Uri "$BaseUrl/Users/$UserId" `
+        -Method Get `
+        -Headers $Headers `
+        -TimeoutSec 10 `
+        -ErrorAction Stop
+
+    return $Response
+}
+
+function Update-InformedK12User {
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$UserId,
+
+        [Parameter(Mandatory = $true)]
+        $Account
+    )
+
+    # Construct the SCIM PATCH request body
+    $Body = @{
+        schemas = @(
+            $PatchSchema
+        )
+        Operations = @(
+            @{
+                op    = "replace"
+                path  = "name.givenName"
+                value = $Account.GivenName
+            }
+            @{
+                op    = "replace"
+                path  = "name.familyName"
+                value = $Account.FamilyName
+            }
+        )
+    }
+
+    $JsonBody = $Body | ConvertTo-Json -Depth 10
+
+    $Response = Invoke-RestMethod `
+        -Uri "$BaseUrl/Users/$UserId" `
+        -Method Patch `
+        -Headers $Headers `
+        -ContentType "application/scim+json" `
+        -Body $JsonBody `
+        -TimeoutSec 15 `
+        -ErrorAction Stop
+
+    return $Response
+}
+
+#endregion Functions
+
+#region Account Update
+
+$account = $actionContext.Data
+$accountReference = $actionContext.References.Account
+$auditAction = "UpdateAccount"
+
+$outputContext.Success = $false
 
 try {
-    # Verify if [accountReference] has a value
-    if ([string]::IsNullOrEmpty($($actionContext.References.Account))) {
-        throw 'The account reference could not be found'
+
+    # Validate connection configuration
+    if ([string]::IsNullOrWhiteSpace($TenantId)) {
+        throw "The Informed K12 tenant URL is not configured."
     }
 
-    Write-Information 'Verifying if a InformK12 account exists'
-    $correlatedAccount = 'userInfo'
-    # $correlatedAccount = (Invoke-RestMethod @splatGetUserParams)
+    if ([string]::IsNullOrWhiteSpace($ClientSecret)) {
+        throw "The Informed K12 API key is not configured."
+    }
 
-    # Make sure to filter out arrays from $outputContext.Data (If this is not mapped to type Array in the fieldmapping). This is not supported by HelloID.
-    $outputContext.PreviousData = $correlatedAccount
+    # Validate account reference
+    if ([string]::IsNullOrWhiteSpace($accountReference)) {
+        throw "The Informed K12 account reference is missing."
+    }
 
-    if ($null -ne $correlatedAccount) {
-        # Always compare the account against the current account in target system
-        $splatCompareProperties = @{
-            ReferenceObject  = @($correlatedAccount.PSObject.Properties)
-            DifferenceObject = @($actionContext.Data.PSObject.Properties)
-        }
-        $propertiesChanged = Compare-Object @splatCompareProperties -CaseSensitive -PassThru | Where-Object { $_.SideIndicator -eq '=>' }
-        if ($propertiesChanged) {
-            $lifecycleProcess = 'UpdateAccount'
+    # Validate required account properties
+    if ([string]::IsNullOrWhiteSpace($account.GivenName)) {
+        throw "Person does not have a given name."
+    }
+
+    if ([string]::IsNullOrWhiteSpace($account.FamilyName)) {
+        throw "Person does not have a family name."
+    }
+
+    # Retrieve the existing account
+    Write-Information "Retrieving Informed K12 account with ID $accountReference"
+
+    $ExistingAccount = Get-InformedK12User `
+        -UserId $accountReference
+
+    # Store previous account values
+    $outputContext.PreviousData.GivenName = $ExistingAccount.name.givenName
+    $outputContext.PreviousData.FamilyName = $ExistingAccount.name.familyName
+
+    # Identify changed attributes
+    $Changes = @()
+
+    if ($ExistingAccount.name.givenName -cne $account.GivenName) {
+        $Changes += "GivenName"
+    }
+
+    if ($ExistingAccount.name.familyName -cne $account.FamilyName) {
+        $Changes += "FamilyName"
+    }
+
+    # Update the account if changes are detected
+    if ($Changes.Count -gt 0) {
+
+        $ChangedFields = $Changes -join ", "
+
+        if (-not ($actionContext.DryRun -eq $true)) {
+
+            Write-Information "Updating Informed K12 account with ID $accountReference"
+
+            $UpdatedAccount = Update-InformedK12User `
+                -UserId $accountReference `
+                -Account $account
+
+            $AuditMessage = "Updated Informed K12 account $($ExistingAccount.userName). Changed fields: $ChangedFields"
         }
         else {
-            $lifecycleProcess = 'NoChanges'
+            $AuditMessage = "Would update Informed K12 account $($ExistingAccount.userName). Changed fields: $ChangedFields"
         }
     }
     else {
-        $lifecycleProcess = 'NotFound'
+        $AuditMessage = "No changes required for Informed K12 account $($ExistingAccount.userName)"
     }
 
-    # Process
-    switch ($lifecycleProcess) {
-        'UpdateAccount' {
-            Write-Information "Account property(s) required to update: $($propertiesChanged.Name -join ', ')"
+    # Return account data to HelloID
+    $outputContext.Data.GivenName = $account.GivenName
+    $outputContext.Data.FamilyName = $account.FamilyName
 
-            # Make sure to test with special characters and if needed; add utf8 encoding.
-            if (-not($actionContext.DryRun -eq $true)) {
-                Write-Information "Updating InformK12 account with accountReference: [$($actionContext.References.Account)]"
-                # < Write Update logic here >
+    $outputContext.Success = $true
 
-            }
-            else {
-                Write-Information "[DryRun] Update InformK12 account with accountReference: [$($actionContext.References.Account)], will be executed during enforcement"
-            }
-
-            # Only return the properties that are mapped in the fieldmapping, all other properties are filtered out. Arrays are not supported by HelloID, unless the field is mapped to type Array in the fieldmapping.
-            $outputContext.Data = $correlatedAccount | Select-Object -Property @($outputContext.Data.PSObject.Properties.Name)
-            $outputContext.Success = $true
-            $outputContext.AuditLogs.Add([PSCustomObject]@{
-                    Message = "Update account was successful, Account property(s) updated: [$($propertiesChanged.name -join ',')]"
-                    IsError = $false
-                })
-            break
-        }
-
-        'NoChanges' {
-            Write-Information "No changes to InformK12 account with accountReference: [$($actionContext.References.Account)]"
-            $outputContext.Success = $true
-            $outputContext.AuditLogs.Add([PSCustomObject]@{
-                    Message = "Skipped updating InformK12 account with AccountReference: [$($actionContext.References.Account)]. Reason: No changes."
-                    IsError = $false
-                })
-            break
-        }
-
-        'NotFound' {
-            Write-Information "InformK12 account: [$($actionContext.References.Account)] could not be found, indicating that it may have been deleted"
-            $outputContext.Success = $false
-            $outputContext.AuditLogs.Add([PSCustomObject]@{
-                    Message = "InformK12 account: [$($actionContext.References.Account)] could not be found, indicating that it may have been deleted"
-                    IsError = $true
-                })
-            break
-        }
-    }
+    $outputContext.AuditLogs.Add([PSCustomObject]@{
+        Action  = $auditAction
+        Message = $AuditMessage
+        IsError = $false
+    })
 }
 catch {
+
+    $ErrorMessage = $_.Exception.Message
+
+    if (![string]::IsNullOrWhiteSpace($_.ErrorDetails.Message)) {
+        $ErrorMessage += " - $($_.ErrorDetails.Message)"
+    }
+
     $outputContext.Success = $false
-    $ex = $PSItem
-    if ($($ex.Exception.GetType().FullName -eq 'Microsoft.PowerShell.Commands.HttpResponseException') -or
-        $($ex.Exception.GetType().FullName -eq 'System.Net.WebException')) {
-        $errorObj = Resolve-InformK12Error -ErrorObject $ex
-        $auditLogMessage = "Could not update InformK12 account: [$($actionContext.References.Account)]. Error: $($errorObj.FriendlyMessage)"
-        Write-Warning "Error at Line '$($errorObj.ScriptLineNumber)': $($errorObj.Line). Error: $($errorObj.ErrorDetails)"
-    }
-    else {
-        $auditLogMessage = "Could not update InformK12 account: [$($actionContext.References.Account)]. Error: $($ex.Exception.Message)"
-        Write-Warning "Error at Line '$($ex.InvocationInfo.ScriptLineNumber)': $($ex.InvocationInfo.Line). Error: $($ex.Exception.Message)"
-    }
+
     $outputContext.AuditLogs.Add([PSCustomObject]@{
-            Message = $auditLogMessage
-            IsError = $true
-        })
+        Action  = $auditAction
+        Message = "Failed to update Informed K12 account with ID $accountReference. Error: $ErrorMessage"
+        IsError = $true
+    })
+
+    Write-Warning $ErrorMessage
 }
+
+#endregion Account Update

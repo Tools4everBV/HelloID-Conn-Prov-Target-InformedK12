@@ -1,33 +1,23 @@
 [
-    {
-        "key": "UserName",
-        "type": "input",
-        "defaultValue": "",
-        "templateOptions": {
-            "label": "UserName",
-            "description": "The UserName to connect to the API",
-            "required": true
-        }
+  {
+    "defaultValue": "app.informedk12.com",
+    "key": "tenant_id",
+    "templateOptions": {
+      "label": "Tenant ID",
+      "placeholder": "Please enter the URL of your Informed K12 Tenant",
+      "required": true
     },
-    {
-        "key": "Password",
-        "type": "input",
-        "defaultValue": "",
-        "templateOptions": {
-            "type": "password",
-            "label": "Password",
-            "description": "The password to connect to the API",
-            "required": true
-        }
+    "type": "input"
+  },
+  {
+    "defaultValue": "",
+    "key": "client_secret",
+    "templateOptions": {
+      "label": "Client Secret",
+      "placeholder": "Please enter the Client Secret",
+      "required": true,
+      "type": "password"
     },
-    {
-        "key": "BaseUrl",
-        "type": "input",
-        "defaultValue": "",
-        "templateOptions": {
-            "label": "BaseUrl",
-            "description": "The URL to the API.",
-            "required": true
-        }
-    }
+    "type": "input"
+  }
 ]

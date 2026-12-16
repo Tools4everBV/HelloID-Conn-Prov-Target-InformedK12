@@ -2,7 +2,7 @@
   "Version": "v1",
   "MappingFields": [
     {
-      "Name": "DisplayName",
+      "Name": "Username",
       "Description": "",
       "Type": "Text",
       "MappingActions": [
@@ -11,27 +11,10 @@
             "Create",
             "Update"
           ],
-          "MappingMode": "Field",
-          "Value": "\"Person.DisplayName\"",
-          "UsedInNotifications": false,
-          "StoreInAccountData": false
-        }
-      ]
-    },
-    {
-      "Name": "NickName",
-      "Description": "",
-      "Type": "Text",
-      "MappingActions": [
-        {
-          "MapForActions": [
-            "Create",
-            "Update"
-          ],
-          "MappingMode": "Field",
-          "Value": "\"Person.Name.NickName\"",
-          "UsedInNotifications": false,
-          "StoreInAccountData": false
+          "MappingMode": "Complex",
+          "Value": "\"function getEmailAddress() {\\r\\n    return Person.Accounts._36d166e1dca94b06b9ca26d1c931cca1.PrimaryEmail;\\r\\n}\\r\\n\\r\\ngetEmailAddress();\"",
+          "UsedInNotifications": true,
+          "StoreInAccountData": true
         }
       ]
     },
@@ -48,111 +31,58 @@
           "MappingMode": "Field",
           "Value": "\"Person.Name.FamilyName\"",
           "UsedInNotifications": false,
-          "StoreInAccountData": false
+          "StoreInAccountData": true
         }
       ]
     },
     {
-      "Name": "UserName",
+      "Name": "GivenName",
       "Description": "",
       "Type": "Text",
       "MappingActions": [
         {
           "MapForActions": [
-            "Disable",
             "Create",
-            "Delete",
-            "Enable",
             "Update"
           ],
-          "MappingMode": "Complex",
-          "Value": "\"// Please enter the mapping logic to generate the username.\\r\\nfunction generateUsername() {\\r\\n    if (!Person || !Person.Name) {\\r\\n        return undefined;\\r\\n    }\\r\\n\\r\\n    const suffix = Iteration === 0 ? '' : Iteration;\\r\\n    const maxAttributeLength = 20 - suffix.toString().length;\\r\\n\\r\\n    const firstName = Person.Name.NickName;\\r\\n    const middleName = Person.Name.FamilyNamePrefix;\\r\\n    const lastName = Person.Name.FamilyName;\\r\\n\\r\\n    let userName = firstName + '.';\\r\\n\\r\\n    //Check if the middleName variable contains data\\r\\n    if (middleName) {\\r\\n        userName = userName + middleName.replace(/\\\\s+/g, '.') + '.';\\r\\n    }\\r\\n\\r\\n    userName = userName + lastName;\\r\\n\\r\\n    //Remove leading ...\\r\\n    userName = userName.replace(/^\\\\.+/, '');\\r\\n\\r\\n    //Convert to lower case\\r\\n    userName = userName.toLowerCase();\\r\\n\\r\\n    //Remove diacritical chars\\r\\n    userName = deleteDiacriticalMarks(userName);\\r\\n\\r\\n    //Remove specific chars\\r\\n    userName = userName.replace(/[^0-9a-zA-Z.]/g, '');\\r\\n\\r\\n    //Shorten string to maxAttributeLength minus iteration length\\r\\n    userName = userName.trim().substring(0, maxAttributeLength) + suffix;\\r\\n\\r\\n    //Remove tailing ...\\r\\n    userName = userName.replace(/\\\\.+$/, '');\\r\\n\\r\\n    return userName;\\r\\n}\\r\\n\\r\\ngenerateUsername();\"",
+          "MappingMode": "Field",
+          "Value": "\"Person.Name.GivenName\"",
           "UsedInNotifications": true,
-          "StoreInAccountData": false
+          "StoreInAccountData": true
         }
       ]
     },
     {
-      "Name": "email",
-      "Type": "Text",
-      "MappingActions": [
-        {
-          "MapForActions": [
-            "Create",
-            "Update"
-          ],
-          "MappingMode": "Complex",
-          "Value": "\"function getEmail() {\\n    let mail = '';\\n\\n    if (typeof Person.Accounts.MicrosoftActiveDirectory.mail !== 'undefined' && Person.Accounts.MicrosoftActiveDirectory.mail) {\\n        mail = Person.Accounts.MicrosoftActiveDirectory.mail;\\n    }\\n\\n    return mail;\\n}\\n\\ngetEmail()\"",
-          "UsedInNotifications": false,
-          "StoreInAccountData": false
-        }
-      ]
-    },
-    {
-      "Name": "Title",
+      "Name": "ExternalID",
       "Description": "",
       "Type": "Text",
       "MappingActions": [
         {
           "MapForActions": [
-            "Create",
-            "Update"
-          ],
-          "MappingMode": "Field",
-          "Value": "\"Person.PrimaryContract.Title.Name\"",
-          "UsedInNotifications": true,
-          "StoreInAccountData": false
-        }
-      ]
-    },
-    {
-      "Name": "Department",
-      "Description": "",
-      "Type": "Text",
-      "MappingActions": [
-        {
-          "MapForActions": [
-            "Create",
-            "Update"
-          ],
-          "MappingMode": "Field",
-          "Value": "\"Person.PrimaryContract.Department.DisplayName\"",
-          "UsedInNotifications": false,
-          "StoreInAccountData": false
-        }
-      ]
-    },
-    {
-      "Name": "Manager",
-      "Description": "",
-      "Type": "Text",
-      "MappingActions": [
-        {
-          "MapForActions": [
-            "Create",
-            "Update"
-          ],
-          "MappingMode": "Field",
-          "Value": "\"Person.PrimaryManager.DisplayName\"",
-          "UsedInNotifications": false,
-          "StoreInAccountData": false
-        }
-      ]
-    },
-    {
-      "Name": "ExternalId",
-      "Description": "",
-      "Type": "Text",
-      "MappingActions": [
-        {
-          "MapForActions": [
-            "Create",
-            "Update"
+            "Create"
           ],
           "MappingMode": "Field",
           "Value": "\"Person.ExternalId\"",
           "UsedInNotifications": false,
           "StoreInAccountData": false
+        }
+      ]
+    },
+    {
+      "Name": "Active",
+      "Description": "",
+      "Type": "Text",
+      "MappingActions": [
+        {
+          "MapForActions": [
+            "Create",
+            "Enable",
+            "Disable"
+          ],
+          "MappingMode": "None",
+          "Value": "\"\"",
+          "UsedInNotifications": false,
+          "StoreInAccountData": true
         }
       ]
     }

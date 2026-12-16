@@ -1,131 +1,123 @@
-#################################################
-# HelloID-Conn-Prov-Target-InformK12-Enable
-# PowerShell V2
-#################################################
+#region Configuration
 
-# Enable TLS1.2
-[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+$TenantId = $actionContext.Configuration.tenant_id
+$ClientSecret = $actionContext.Configuration.client_secret
 
-#region functions
-function Resolve-InformK12Error {
-    [CmdletBinding()]
-    param (
-        [Parameter(Mandatory)]
-        [object]
-        $ErrorObject
-    )
-    process {
-        $httpErrorObj = [PSCustomObject]@{
-            ScriptLineNumber = $ErrorObject.InvocationInfo.ScriptLineNumber
-            Line             = $ErrorObject.InvocationInfo.Line
-            ErrorDetails     = $ErrorObject.Exception.Message
-            FriendlyMessage  = $ErrorObject.Exception.Message
-        }
-        if (-not [string]::IsNullOrEmpty($ErrorObject.ErrorDetails.Message)) {
-            $httpErrorObj.ErrorDetails = $ErrorObject.ErrorDetails.Message
-        }
-        elseif ($ErrorObject.Exception.GetType().FullName -eq 'System.Net.WebException') {
-            if ($null -ne $ErrorObject.Exception.Response) {
-                $streamReaderResponse = [System.IO.StreamReader]::new($ErrorObject.Exception.Response.GetResponseStream()).ReadToEnd()
-                if (-not [string]::IsNullOrEmpty($streamReaderResponse)) {
-                    $httpErrorObj.ErrorDetails = $streamReaderResponse
-                }
-            }
-        }
-        try {
-            $errorDetailsObject = ($httpErrorObj.ErrorDetails | ConvertFrom-Json)
-            # Make sure to inspect the error result object and add only the error message as a FriendlyMessage.
-            # $httpErrorObj.FriendlyMessage = $errorDetailsObject.message
-            $httpErrorObj.FriendlyMessage = $httpErrorObj.ErrorDetails # Temporarily assignment
-        }
-        catch {
-            $httpErrorObj.FriendlyMessage = $httpErrorObj.ErrorDetails
-            Write-Warning $_.Exception.Message
-        }
-        Write-Output $httpErrorObj
-    }
+$BaseUrl = "https://$TenantId/api/v1/scim/v2"
+
+$PatchSchema = "urn:ietf:params:scim:api:messages:2.0:PatchOp"
+
+$Headers = @{
+    "X-Authorization" = $ClientSecret
+    "Accept"          = "application/scim+json"
 }
-#endregion
+
+#endregion Configuration
+
+#region Functions
+
+function Enable-InformedK12User {
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$UserId
+    )
+
+    # Construct the SCIM PATCH request body
+    $Body = @{
+        schemas = @(
+            $PatchSchema
+        )
+        Operations = @(
+            @{
+                op    = "replace"
+                path  = "active"
+                value = $true
+            }
+        )
+    }
+
+    $JsonBody = $Body | ConvertTo-Json -Depth 10
+
+    $Response = Invoke-RestMethod `
+        -Uri "$BaseUrl/Users/$UserId" `
+        -Method Patch `
+        -Headers $Headers `
+        -ContentType "application/scim+json" `
+        -Body $JsonBody `
+        -TimeoutSec 15 `
+        -ErrorAction Stop
+
+    return $Response
+}
+
+#endregion Functions
+
+#region Account Enable
+
+$account = $actionContext.Data
+$accountReference = $actionContext.References.Account
+$auditAction = "EnableAccount"
+
+$outputContext.Success = $false
 
 try {
-    # Verify if [accountReference] has a value
-    if ([string]::IsNullOrEmpty($($actionContext.References.Account))) {
-        throw 'The account reference could not be found'
+
+    # Validate connection configuration
+    if ([string]::IsNullOrWhiteSpace($TenantId)) {
+        throw "The Informed K12 tenant URL is not configured."
     }
 
-    Write-Information 'Verifying if a InformK12 account exists'
-    $correlatedAccount = 'userInfo'
-    # $correlatedAccount = (Invoke-RestMethod @splatGetUserParams)
-
-    if ($null -eq $correlatedAccount) {
-        $lifecycleProcess = 'NotFound'
-    }
-    # Adjust to the property that holds the enabled state in the target system
-    elseif ($correlatedAccount.IsEnabled -eq $true) {
-        $lifecycleProcess = 'NoChanges'
-    }
-    else {
-        $lifecycleProcess = 'EnableAccount'
+    if ([string]::IsNullOrWhiteSpace($ClientSecret)) {
+        throw "The Informed K12 API key is not configured."
     }
 
-    # Process
-    switch ($lifecycleProcess) {
-        'EnableAccount' {
-            if (-not($actionContext.DryRun -eq $true)) {
-                Write-Information "Enabling InformK12 account with accountReference: [$($actionContext.References.Account)]"
-                # < Write Enable logic here >
-
-            }
-            else {
-                Write-Information "[DryRun] Enable InformK12 account with accountReference: [$($actionContext.References.Account)], will be executed during enforcement"
-            }
-
-            # Make sure to filter out arrays from $outputContext.Data (If this is not mapped to type Array in the fieldmapping). This is not supported by HelloID.
-            $outputContext.Success = $true
-            $outputContext.AuditLogs.Add([PSCustomObject]@{
-                    Message = 'Enable account was successful'
-                    IsError = $false
-                })
-            break
-        }
-
-        'NoChanges' {
-            Write-Information "InformK12 account: [$($actionContext.References.Account)] is already enabled"
-            $outputContext.Success = $true
-            $outputContext.AuditLogs.Add([PSCustomObject]@{
-                    Message = "Skipped enabling InformK12 account with AccountReference: [$($actionContext.References.Account)]. Reason: Account is already enabled."
-                    IsError = $false
-                })
-            break
-        }
-
-        'NotFound' {
-            Write-Information "InformK12 account: [$($actionContext.References.Account)] could not be found, indicating that it may have been deleted"
-            $outputContext.Success = $false
-            $outputContext.AuditLogs.Add([PSCustomObject]@{
-                    Message = "InformK12 account: [$($actionContext.References.Account)] could not be found, indicating that it may have been deleted"
-                    IsError = $true
-                })
-            break
-        }
+    # Validate account reference
+    if ([string]::IsNullOrWhiteSpace($accountReference)) {
+        throw "The Informed K12 account reference is missing."
     }
 
-} 
-catch {
-    $outputContext.success = $false
-    $ex = $PSItem
-    if ($($ex.Exception.GetType().FullName -eq 'Microsoft.PowerShell.Commands.HttpResponseException') -or
-        $($ex.Exception.GetType().FullName -eq 'System.Net.WebException')) {
-        $errorObj = Resolve-InformK12Error -ErrorObject $ex
-        $auditLogMessage = "Could not enable InformK12 account: [$($actionContext.References.Account)]. Error: $($errorObj.FriendlyMessage)"
-        Write-Warning "Error at Line '$($errorObj.ScriptLineNumber)': $($errorObj.Line). Error: $($errorObj.ErrorDetails)"
+    if (-not ($actionContext.DryRun -eq $true)) {
+
+        Write-Information "Enabling Informed K12 account with ID $accountReference"
+
+        $EnabledAccount = Enable-InformedK12User `
+            -UserId $accountReference
+
+        $AuditMessage = "Enabled Informed K12 account with ID $accountReference"
     }
     else {
-        $auditLogMessage = "Could not enable InformK12 account: [$($actionContext.References.Account)]. Error: $($_.Exception.Message)"
-        Write-Warning "Error at Line '$($ex.InvocationInfo.ScriptLineNumber)': $($ex.InvocationInfo.Line). Error: $($ex.Exception.Message)"
+        $AuditMessage = "Would enable Informed K12 account with ID $accountReference"
     }
+
+    # Return account data to HelloID
+    $outputContext.PreviousData.Active = $false
+    $outputContext.Data.Active = $true
+
+    $outputContext.Success = $true
+
     $outputContext.AuditLogs.Add([PSCustomObject]@{
-            Message = $auditLogMessage
-            IsError = $true
-        })
+        Action  = $auditAction
+        Message = $AuditMessage
+        IsError = $false
+    })
 }
+catch {
+
+    $ErrorMessage = $_.Exception.Message
+
+    if (![string]::IsNullOrWhiteSpace($_.ErrorDetails.Message)) {
+        $ErrorMessage += " - $($_.ErrorDetails.Message)"
+    }
+
+    $outputContext.Success = $false
+
+    $outputContext.AuditLogs.Add([PSCustomObject]@{
+        Action  = $auditAction
+        Message = "Failed to enable Informed K12 account with ID $accountReference. Error: $ErrorMessage"
+        IsError = $true
+    })
+
+    Write-Warning $ErrorMessage
+}
+
+#endregion Account Enable

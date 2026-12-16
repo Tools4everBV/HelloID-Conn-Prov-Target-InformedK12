@@ -1,155 +1,62 @@
-#################################################
-# HelloID-Conn-Prov-Target-InformK12-Import
-# PowerShell V2
-#################################################
+# Connection configuration
+$TenantId = $actionContext.Configuration.tenant_id
+$ClientSecret = $actionContext.Configuration.client_secret;
+$BaseUrl = "https://$TenantId/api/v1/scim/v2"
 
-# Enable TLS1.2
-[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+# Request headers
+$Headers = @{
+    "X-Authorization" = $ClientSecret
+    "Accept"          = "application/scim+json"
+}
 
-#region functions
-function Resolve-InformK12Error {
-    [CmdletBinding()]
-    param (
-        [Parameter(Mandatory)]
-        [object]
-        $ErrorObject
-    )
-    process {
-        $httpErrorObj = [PSCustomObject]@{
-            ScriptLineNumber = $ErrorObject.InvocationInfo.ScriptLineNumber
-            Line             = $ErrorObject.InvocationInfo.Line
-            ErrorDetails     = $ErrorObject.Exception.Message
-            FriendlyMessage  = $ErrorObject.Exception.Message
+# Pagination configuration
+$PageSize = 100
+$StartIndex = 1
+
+$ExtensionName = "urn:ietf:params:scim:schemas:extension:informedk12:2.0:User"
+
+do {
+    $Uri = "$BaseUrl/Users?startIndex=$StartIndex&count=$PageSize"
+
+    try {
+        $Response = Invoke-RestMethod `
+            -Uri $Uri `
+            -Method Get `
+            -Headers $Headers `
+            -TimeoutSec 3600 `
+            -ErrorAction Stop
+    }
+    catch {
+        throw "Failed to retrieve Informed K12 users: $($_.Exception.Message)"
+    }
+
+    $Users = @($Response.Resources | Where-Object { $null -ne $_ })
+
+    foreach ($User in $Users) {
+        $DisplayName = "$($User.name.givenName) $($User.name.familyName)"
+        if ($DisplayName.trim() -eq "") {
+            $DisplayName = "No Name"
         }
-        if (-not [string]::IsNullOrEmpty($ErrorObject.ErrorDetails.Message)) {
-            $httpErrorObj.ErrorDetails = $ErrorObject.ErrorDetails.Message
-        }
-        elseif ($ErrorObject.Exception.GetType().FullName -eq 'System.Net.WebException') {
-            if ($null -ne $ErrorObject.Exception.Response) {
-                $streamReaderResponse = [System.IO.StreamReader]::new($ErrorObject.Exception.Response.GetResponseStream()).ReadToEnd()
-                if (-not [string]::IsNullOrEmpty($streamReaderResponse)) {
-                    $httpErrorObj.ErrorDetails = $streamReaderResponse
-                }
+        Write-Output @{
+            DisplayName     = $DisplayName
+            AccountReference = $User.id
+            UserName          = $User.userName
+            Enabled           = $User.active
+            Data              = @{
+                UserName = $User.userName
+                GivenName = $User.name.givenName
+                FamilyName = $User.name.familyName
+                Active = $User.active
             }
         }
-        try {
-            $errorDetailsObject = ($httpErrorObj.ErrorDetails | ConvertFrom-Json)
-            # Make sure to inspect the error result object and add only the error message as a FriendlyMessage.
-            # $httpErrorObj.FriendlyMessage = $errorDetailsObject.message
-            $httpErrorObj.FriendlyMessage = $httpErrorObj.ErrorDetails # Temporarily assignment
-        }
-        catch {
-            $httpErrorObj.FriendlyMessage = $httpErrorObj.ErrorDetails
-            Write-Warning $_.Exception.Message
-        }
-        Write-Output $httpErrorObj
     }
-}
-#endregion
 
-try {
-    Write-Information 'Starting InformK12 account entitlement import'
-    $importedAccounts = @(
-        @{
-            Id         = '1001'
-            NickName   = 'John'
-            FamilyName = 'Doe'
-            UserName   = 'j.doe'
-            Status     = 'Active'
-        },
-        @{
-            Id         = '1002' 
-            NickName   = 'Jane'
-            FamilyName = 'Smith'
-            UserName   = 'j.smith'
-            Status     = 'Inactive'
-        }
-    )
+    # Advance to the next page
+    $StartIndex += $Users.Count
 
-    # # Example to replace the placeholder code with:
-    # $pageSize = 50
-    # $pageNumber = 1
-    # do {
-    #     $splatImportAccountParams = @{
-    #         Uri     = "$($actionContext.Configuration.BaseUrl)/api/users/list?pageNumber=$($pageNumber)&pageSize=$($pageSize)"
-    #         Method  = 'GET'
-    #         Headers = $headers
-    #     }
-    #     $response = Invoke-RestMethod @splatImportAccountParams
-    #     if ($response.data) {
-    #         foreach ($importedAccount in $response.data) {
-    #             $data = $importedAccount | Select-Object -Property $actionContext.ImportFields
+} while (
+    $Users.Count -gt 0 -and
+    $StartIndex -le $Response.totalResults
+)
 
-    #             # Make sure the displayName has a value
-    #             $displayName = "$($importedAccount.firstName) $($importedAccount.lastName)".trim()
-    #             if ([string]::IsNullOrEmpty($displayName)) {
-    #                 $displayName = $importedAccount.Id
-    #             }
-
-    #             # Make sure the userName has a value
-    #             $username = "$($importedAccount.userName)"
-    #             if ([string]::IsNullOrWhiteSpace($importedAccount.userName)) {
-    #                 $username = "$($importedAccount.Id)"
-    #             }
-
-    #             Write-Output @{
-    #                 AccountReference = $importedAccount.Id
-    #                 DisplayName      = $displayName
-    #                 UserName         = $username
-    #                 Enabled          = $importedAccount.isEnabled
-    #                 Data             = $data
-    #             }
-    #         }
-    #     }
-    #     $pageNumber++
-    # } while ($pageNumber -le $response.totalPages)
-
-
-    foreach ($importedAccount in $importedAccounts) {
-        # Making sure only fieldMapping fields are imported
-        $data = @{}
-        foreach ($field in $actionContext.ImportFields) {
-            $data[$field] = $importedAccount.$field
-        }
-
-        # Set Enabled based on importedAccount status
-        $isEnabled = $false
-        if ($importedAccount.Status -eq 'Active') {
-            $isEnabled = $true
-        }
-
-        # Make sure the displayName has a value
-        $displayName = "$($importedAccount.NickName) $($importedAccount.FamilyName)".trim()
-        if ([string]::IsNullOrEmpty($displayName)) {
-            $displayName = $importedAccount.Id
-        }
-
-        # Make sure the userName has a value
-        if ([string]::IsNullOrWhiteSpace($importedAccount.UserName)) {
-            $importedAccount.UserName = $importedAccount.Id
-        }
-
-        # Return the result
-        Write-Output @{
-            AccountReference = $importedAccount.Id
-            DisplayName      = $displayName
-            UserName         = "$($importedAccount.UserName)".Substring(0, [math]::Min($importedAccount.UserName.Length, 100))
-            Enabled          = $isEnabled
-            Data             = $data
-        }
-    }
-    Write-Information 'InformK12 account entitlement import completed'
-}
-catch {
-    $ex = $PSItem
-    if ($($ex.Exception.GetType().FullName -eq 'Microsoft.PowerShell.Commands.HttpResponseException') -or
-        $($ex.Exception.GetType().FullName -eq 'System.Net.WebException')) {
-        $errorObj = Resolve-InformK12Error -ErrorObject $ex
-        Write-Warning "Error at Line '$($errorObj.ScriptLineNumber)': $($errorObj.Line). Error: $($errorObj.ErrorDetails)"
-        Write-Error "Could not import InformK12 account entitlements. Error: $($errorObj.FriendlyMessage)"
-    }
-    else {
-        Write-Warning "Error at Line '$($ex.InvocationInfo.ScriptLineNumber)': $($ex.InvocationInfo.Line). Error: $($ex.Exception.Message)"
-        Write-Error "Could not import InformK12 account entitlements. Error: $($ex.Exception.Message)"
-    }
-}
+Write-Verbose "Account data import completed" -Verbose
